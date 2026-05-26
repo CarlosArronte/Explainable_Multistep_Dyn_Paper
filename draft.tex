@@ -1,0 +1,979 @@
+\documentclass[conference]{IEEEtran}
+
+% ============================================================
+% PACKAGES
+% ============================================================
+
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage{amsmath, amssymb, amsfonts}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{multirow}
+\usepackage{array}
+\usepackage{xcolor}
+\usepackage{cite}
+\usepackage{url}
+\usepackage{hyperref}
+\usepackage{algorithm}
+\usepackage{algorithmic}
+\usepackage{subcaption}
+\usepackage{siunitx}
+
+% ============================================================
+% TITLE
+% ============================================================
+
+\title{
+Explainable and Uncertainty-Aware Dynamic Feasibility Prediction\\
+for Adaptive Speed Scaling in Autonomous Racing
+}
+
+\author{
+\IEEEauthorblockN{Carlos Arronte}
+\IEEEauthorblockA{
+Department / Laboratory Name\\
+University Name\\
+Email: your.email@domain.com
+}
+}
+
+\begin{document}
+
+\maketitle
+
+% ============================================================
+% ABSTRACT
+% ============================================================
+
+\begin{abstract}
+
+% MUST HAVE:
+% - State the problem: autonomous racing requires operating close to dynamic limits.
+% - Mention that conventional path-tracking controllers such as Pure Pursuit are simple and effective,
+%   but do not explicitly anticipate future dynamic constraint violations.
+% - State the proposed idea: a predictive supervision layer that uses multi-step learned dynamics
+%   to evaluate future dynamic feasibility.
+% - Mention uncertainty: predictions include uncertainty, used to compute conservative feasibility margins.
+% - Mention explainability: the method identifies the critical state variable and future horizon
+%   responsible for limiting aggressiveness.
+% - Mention validation: F1TENTH Gym, comparison with nominal Pure Pursuit and fixed aggressive speed scaling.
+% - Mention key outcomes: reduced lap time, fewer dynamic envelope violations, interpretable speed adaptation.
+
+This paper presents an uncertainty-aware and explainable predictive supervision framework for adaptive speed scaling in autonomous racing. The proposed method augments a Pure Pursuit path-tracking controller with a learned multi-step dynamics predictor that evaluates the dynamic feasibility of future control sequences along a known racing line. Instead of directly replacing the nominal controller, the proposed supervisor adjusts the commanded longitudinal speed according to predicted future margins on lateral stability-related variables. Predictive uncertainty is incorporated into the feasibility assessment to avoid overconfident decisions near the dynamic envelope. In addition, the supervisor identifies the critical state variable and prediction horizon responsible for limiting the speed command, providing an interpretable explanation of each adaptation. The method is evaluated in F1TENTH Gym and compared against nominal and fixed-aggressive Pure Pursuit baselines.
+
+% AVOID:
+% - Do not claim real-world vehicle-dynamics validation if only F1TENTH Gym is used.
+% - Do not claim formal safety guarantees unless a CBF/SCBF proof is actually provided.
+% - Do not overpromise "true physical limit exploitation".
+
+\end{abstract}
+
+\begin{IEEEkeywords}
+Autonomous racing, F1TENTH, dynamic feasibility, uncertainty estimation, explainable AI, predictive control, Pure Pursuit, learned dynamics.
+\end{IEEEkeywords}
+
+% ============================================================
+% I. INTRODUCTION
+% ============================================================
+
+\section{Introduction}
+
+% MUST HAVE:
+% - Autonomous racing needs fast lap times and operation near dynamic limits.
+% - Classical geometric controllers such as Pure Pursuit are widely used because they are simple and robust.
+% - However, they are often reactive and do not explicitly reason about future dynamic feasibility.
+% - Speed profiles along a racing line can be conservative or aggressive, but fixed scaling may fail in difficult regions.
+% - A learned model can predict the future evolution of dynamic states under candidate control sequences.
+% - Uncertainty is important because aggressive racing decisions based only on mean predictions can be unsafe.
+% - Explainability is important because a controller near the limit should justify why it increased/reduced speed.
+
+Autonomous racing requires balancing lap-time minimization with dynamic feasibility. In contrast to standard path-following tasks, racing controllers are expected to operate close to the stability limits of the vehicle, where small changes in speed or steering can lead to loss of control. Geometric controllers such as Pure Pursuit are attractive due to their simplicity and computational efficiency, but they typically do not explicitly anticipate future dynamic constraint violations.
+
+% INTERESTING:
+% - Introduce the idea that the racing line is known in advance.
+% - Since the future path is known, a future nominal control sequence can be generated.
+% - This makes the problem suitable for predictive feasibility analysis.
+
+In this work, we exploit the availability of a known racing line to construct future nominal control sequences and evaluate their dynamic feasibility using a learned multi-step predictor. The proposed approach does not replace the baseline controller. Instead, it acts as a predictive supervisory layer that scales the nominal speed command according to the predicted proximity to a dynamic envelope.
+
+% MUST HAVE:
+% - Clearly state contribution.
+
+The main contributions of this paper are:
+\begin{itemize}
+    \item A predictive dynamic feasibility supervisor that adapts the longitudinal speed command of a Pure Pursuit racing controller using multi-step learned dynamics.
+    \item An uncertainty-aware dynamic margin that accounts for predictive uncertainty when evaluating future constraint satisfaction.
+    \item An explainable decision mechanism that identifies the critical dynamic variable and future prediction step responsible for limiting the speed command.
+    \item An experimental evaluation in F1TENTH Gym comparing nominal Pure Pursuit, fixed aggressive speed scaling, and the proposed predictive adaptive speed supervisor.
+\end{itemize}
+
+% AVOID:
+% - Do not include MPC/CBF/SCBF as main contributions unless implemented.
+% - Do not make the paper about Gaussian Processes only, unless the GP is the final method.
+% - Do not claim full physical realism from F1TENTH Gym.
+
+The remainder of the paper is organized as follows. Section~\ref{sec:related_work} reviews related work. Section~\ref{sec:problem} defines the problem formulation. Section~\ref{sec:method} presents the proposed predictive supervisor. Section~\ref{sec:experiments} describes the experimental setup. Section~\ref{sec:results} reports the results. Section~\ref{sec:discussion} discusses limitations and future work. Section~\ref{sec:conclusion} concludes the paper.
+
+% ============================================================
+% II. RELATED WORK
+% ============================================================
+
+\section{Related Work}
+\label{sec:related_work}
+
+% MUST HAVE:
+% Organize related work into coherent subsections.
+% Do not write a generic literature review. Every subsection must connect to your method.
+
+\subsection{Autonomous Racing and F1TENTH}
+
+% MUST HAVE:
+% - Discuss F1TENTH as a benchmark for autonomous racing algorithms.
+% - Mention that it is useful for algorithmic validation.
+% - Be transparent that its vehicle dynamics may be simplified compared to high-fidelity simulators.
+
+% INTERESTING:
+% - Include works on racing lines, Pure Pursuit, Stanley, MPC, RL in F1TENTH.
+
+% AVOID:
+% - Do not present F1TENTH Gym as high-fidelity dynamics validation.
+% - Avoid claiming that simulation results directly transfer to real vehicles.
+
+\subsection{Path Tracking and Speed Adaptation}
+
+% MUST HAVE:
+% - Pure Pursuit as baseline.
+% - Speed profile or racing line speed as nominal input.
+% - Explain that fixed aggressive speed scaling can improve lap time but may increase failures.
+
+% INTERESTING:
+% - Mention adaptive lookahead or adaptive speed controllers.
+% - Mention that your method adjusts speed based on predicted dynamic feasibility, not just curvature.
+
+\subsection{Learned Dynamics for Multi-Step Prediction}
+
+% MUST HAVE:
+% - Discuss one-step learned models and rollout degradation.
+% - Explain why multi-step evaluation is important for racing.
+% - Mention neural networks, Gaussian Processes, ensembles or hybrid models if relevant.
+
+% INTERESTING:
+% - Mention that one-step error can be low while multi-step rollout error grows.
+% - Relate this to dynamic feasibility and outlier analysis.
+
+\subsection{Uncertainty Estimation in Learned Models}
+
+% MUST HAVE:
+% - Discuss uncertainty estimation as a tool for identifying unreliable predictions.
+% - Include Monte Carlo dropout, ensembles, Gaussian Processes depending on what you actually use.
+% - Clarify whether uncertainty is epistemic, aleatoric, or simply predictive uncertainty.
+
+% INTERESTING:
+% - If using MC dropout, explain it briefly in the method rather than here.
+% - If using GP residuals, mention residual uncertainty.
+
+% AVOID:
+% - Do not include many uncertainty methods unless compared experimentally.
+% - Do not claim calibrated uncertainty without showing calibration results.
+
+\subsection{Explainable AI for Control and Autonomous Systems}
+
+% MUST HAVE:
+% - Explain why interpretability matters in aggressive racing.
+% - Connect XAI to the controller decision:
+%   Which variable limited speed? At which future horizon?
+% - Emphasize explanation of the supervisory decision, not only the neural network.
+
+% INTERESTING:
+% - Discuss feature importance, saliency, critical constraint identification.
+% - Position your explanation as control-oriented XAI.
+
+% AVOID:
+% - Do not include heavy SHAP/Integrated Gradients theory unless used.
+% - Avoid turning the paper into a generic XAI survey.
+
+% ============================================================
+% III. PROBLEM FORMULATION
+% ============================================================
+
+\section{Problem Formulation}
+\label{sec:problem}
+
+\subsection{Vehicle State and Control Input}
+
+% MUST HAVE:
+% Define state and control clearly.
+% Use notation consistently.
+
+Let the vehicle dynamic state be denoted by
+\begin{equation}
+x_t =
+\begin{bmatrix}
+V_y & \omega_z & \psi & \beta & a_x & a_y & \omega_x & \phi
+\end{bmatrix}^{\top},
+\end{equation}
+where \(V_y\) is lateral velocity, \(\omega_z\) is yaw rate, \(\psi\) is yaw angle, \(\beta\) is sideslip angle, \(a_x\) and \(a_y\) are longitudinal and lateral accelerations, \(\omega_x\) is roll rate, and \(\phi\) is roll angle.
+
+The control input is
+\begin{equation}
+u_t =
+\begin{bmatrix}
+\delta_t & V_{x,t}
+\end{bmatrix}^{\top},
+\end{equation}
+where \(\delta_t\) is the steering command and \(V_{x,t}\) is the commanded longitudinal speed.
+
+% INTERESTING:
+% - If F1TENTH does not directly provide all these states, explain how they are estimated or computed.
+% - If some variables are only in CarSim and not F1TENTH, separate the notation carefully.
+
+% AVOID:
+% - Do not include variables in the state that are not available in the experiment without explanation.
+
+\subsection{Baseline Pure Pursuit Controller}
+
+% MUST HAVE:
+% - Define Pure Pursuit as the nominal path-tracking controller.
+% - Explain that it generates steering from current pose and racing line.
+% - Nominal speed comes from racing line or speed profile.
+
+Let \( \mathcal{R} \) denote the racing line, assumed to be known in advance. The baseline controller computes a nominal control sequence
+\begin{equation}
+u^{\mathrm{nom}}_{t:t+H}
+=
+\left\{
+\delta^{\mathrm{nom}}_{t+k},
+V^{\mathrm{nom}}_{x,t+k}
+\right\}_{k=0}^{H-1},
+\end{equation}
+using Pure Pursuit and the reference speed profile associated with the racing line.
+
+% INTERESTING:
+% - If you use closed-loop rollout, explain that steering is recomputed from predicted future states.
+% - If you use open-loop future control sequence, explain that it is approximated from the racing line.
+
+\subsection{Objective}
+
+% MUST HAVE:
+% - State that the goal is to reduce lap time by adapting speed.
+% - State that dynamic variables must remain within an envelope.
+
+The goal is to adapt the nominal longitudinal speed command to improve racing performance while keeping the predicted vehicle evolution within a prescribed dynamic feasibility envelope. Specifically, we seek a speed scaling factor \(\lambda_t\) such that
+\begin{equation}
+V^{\mathrm{cmd}}_{x,t} = \lambda_t V^{\mathrm{nom}}_{x,t},
+\end{equation}
+where \(\lambda_t > 1\) increases aggressiveness and \(\lambda_t < 1\) reduces aggressiveness.
+
+% MUST HAVE:
+% Define dynamic envelope.
+
+Let the dynamic feasibility envelope be defined by bounds on selected stability-related variables:
+\begin{align}
+|\beta_t| &\leq \beta_{\max}, \\
+|\omega_{z,t}| &\leq \omega_{z,\max}, \\
+|a_{y,t}| &\leq a_{y,\max}, \\
+|\phi_t| &\leq \phi_{\max}.
+\end{align}
+
+% AVOID:
+% - Do not call these "guaranteed safety constraints" unless you prove invariance.
+% - Call them feasibility envelope or predicted dynamic envelope.
+
+% ============================================================
+% IV. LEARNED MULTI-STEP DYNAMICS PREDICTOR
+% ============================================================
+
+\section{Learned Multi-Step Dynamics Predictor}
+\label{sec:predictor}
+
+\subsection{One-Step Dynamics Model}
+
+% MUST HAVE:
+% - Define the learned model.
+% - Use historical window if applicable.
+
+The learned predictor approximates the one-step dynamics:
+\begin{equation}
+x_{t+1} = f_{\theta}(\xi_t),
+\end{equation}
+where \(\xi_t\) is a historical window of states and controls:
+\begin{equation}
+\xi_t =
+\left[
+x_{t-L}, u_{t-L}, \ldots, x_t, u_t
+\right].
+\end{equation}
+
+% INTERESTING:
+% - Mention if the model is NN, GP, ensemble, MC dropout network, or GP residual.
+% - Keep this section generic if you want the framework to accept different predictors.
+
+% AVOID:
+% - Do not over-specify GP if final method may use MC dropout NN.
+% - Do not present one-step metrics as sufficient; emphasize rollout.
+
+\subsection{Multi-Step Rollout}
+
+% MUST HAVE:
+% - Define recursive prediction.
+% - Explain how future controls are obtained.
+
+Given a future candidate control sequence \(u^{\lambda}_{t:t+H-1}\), the predicted rollout is computed recursively as
+\begin{align}
+\hat{x}_{t+1} &= f_{\theta}(\hat{\xi}_t), \\
+\hat{x}_{t+k+1} &= f_{\theta}(\hat{\xi}_{t+k}), \quad k = 1,\ldots,H-1,
+\end{align}
+with \(\hat{x}_t = x_t\).
+
+% INTERESTING:
+% - Include two variants:
+%   1. open-loop rollout using precomputed future controls;
+%   2. closed-loop rollout where Pure Pursuit recomputes steering from predicted states.
+%
+% Recommended:
+% - Use closed-loop rollout if feasible because it better matches actual control behavior.
+
+\subsection{Uncertainty Estimation}
+
+% MUST HAVE:
+% - Define predictive mean and uncertainty.
+% - Do not assume the reader knows MC dropout.
+
+The predictor is assumed to provide a predictive mean and uncertainty:
+\begin{equation}
+x_{t+k} \sim \mathcal{N}(\mu_{t+k}, \Sigma_{t+k}).
+\end{equation}
+
+% If using MC dropout:
+% Explain:
+% Multiple stochastic forward passes are evaluated with dropout active at inference time.
+% The sample mean and covariance are used as predictive statistics.
+
+For Monte Carlo dropout, \(N_{\mathrm{MC}}\) stochastic forward passes are computed:
+\begin{equation}
+\hat{x}^{(i)}_{t+k} = f_{\theta}^{(i)}(\xi_{t+k}), \quad i=1,\ldots,N_{\mathrm{MC}},
+\end{equation}
+and the predictive statistics are estimated as
+\begin{align}
+\mu_{t+k} &= \frac{1}{N_{\mathrm{MC}}} \sum_{i=1}^{N_{\mathrm{MC}}} \hat{x}^{(i)}_{t+k}, \\
+\Sigma_{t+k} &= \frac{1}{N_{\mathrm{MC}}-1}
+\sum_{i=1}^{N_{\mathrm{MC}}}
+\left(
+\hat{x}^{(i)}_{t+k} - \mu_{t+k}
+\right)
+\left(
+\hat{x}^{(i)}_{t+k} - \mu_{t+k}
+\right)^{\top}.
+\end{align}
+
+% INTERESTING:
+% - If using independent output uncertainties, use diagonal covariance.
+% - If using ensemble, replace MC dropout with ensemble predictions.
+% - If using GP, mean and variance come directly from the GP.
+
+% AVOID:
+% - Do not claim full Bayesian posterior unless carefully justified.
+% - Do not claim uncertainty is calibrated unless calibration is evaluated.
+
+% ============================================================
+% V. PROPOSED METHOD
+% ============================================================
+
+\section{Proposed Predictive Dynamic Feasibility Supervisor}
+\label{sec:method}
+
+\subsection{Candidate Speed Scaling}
+
+% MUST HAVE:
+% - Define lambda candidates.
+% - State that only speed is modified initially, while steering remains from PP.
+
+At each control step, a finite set of candidate speed scaling factors is evaluated:
+\begin{equation}
+\Lambda =
+\left\{
+\lambda_1, \lambda_2, \ldots, \lambda_M
+\right\}.
+\end{equation}
+
+For each candidate \(\lambda \in \Lambda\), the future speed command is scaled as
+\begin{equation}
+V^{\lambda}_{x,t+k}
+=
+\lambda V^{\mathrm{nom}}_{x,t+k},
+\end{equation}
+while the steering command is obtained from the nominal Pure Pursuit controller:
+\begin{equation}
+\delta^{\lambda}_{t+k}
+=
+\delta^{\mathrm{nom}}_{t+k}.
+\end{equation}
+
+% INTERESTING:
+% - Mention that future work may optimize steering and speed jointly.
+% - This paper focuses on speed scaling to isolate the effect of predictive feasibility supervision.
+
+% AVOID:
+% - Do not change both steering and speed in the first paper unless experiments are ready.
+% - Avoid making it look like full MPC if it is only speed candidate search.
+
+\subsection{Uncertainty-Aware Dynamic Margin}
+
+% MUST HAVE:
+% Define margin clearly.
+
+For each constrained variable \(z_j \in \{\beta, \omega_z, a_y, \phi\}\), an uncertainty-aware margin is defined as
+\begin{equation}
+m_{j,t+k}
+=
+z_{j,\max}
+-
+\left(
+|\mu_{j,t+k}| + \kappa \sigma_{j,t+k}
+\right),
+\end{equation}
+where \(\mu_{j,t+k}\) and \(\sigma_{j,t+k}\) are the predicted mean and standard deviation of variable \(z_j\) at horizon \(k\), and \(\kappa\) controls the conservativeness of the uncertainty margin.
+
+The overall rollout feasibility margin for candidate \(\lambda\) is
+\begin{equation}
+M(\lambda)
+=
+\min_{k=1,\ldots,H}
+\min_{j}
+m_{j,t+k}.
+\end{equation}
+
+A candidate is considered dynamically feasible if
+\begin{equation}
+M(\lambda) \geq 0.
+\end{equation}
+
+% INTERESTING:
+% - Interpret M:
+%   M > 0: feasible
+%   M = 0: at dynamic boundary
+%   M < 0: predicted violation
+%
+% - \kappa = 0 recovers deterministic mean-only margin.
+% - \kappa = 1.96 approximates 95% confidence for Gaussian marginals.
+
+% AVOID:
+% - Do not claim chance-constraint guarantee unless assumptions are validated.
+% - Say "uncertainty-aware margin" rather than strict probabilistic guarantee if not proven.
+
+\subsection{Explainable Critical Constraint Identification}
+
+% MUST HAVE:
+% This is your XAI hook.
+% It explains why the supervisor chose or rejected a speed factor.
+
+The critical variable and critical prediction horizon are defined as
+\begin{equation}
+(j^\star, k^\star)
+=
+\arg\min_{j,k}
+m_{j,t+k}.
+\end{equation}
+
+The pair \((j^\star, k^\star)\) provides an explanation of the supervisor decision: \(j^\star\) indicates which dynamic variable limits aggressiveness, while \(k^\star\) indicates when the limiting condition is predicted to occur.
+
+% INTERESTING:
+% - This is simple but very strong.
+% - It is XAI at the decision level, not just model feature importance.
+% - You can produce maps over the track showing which variable limits speed.
+
+% AVOID:
+% - Do not overclaim this as complete explainability.
+% - It is an interpretable diagnostic, not a full causal explanation.
+
+\subsection{Speed Selection Policy}
+
+The selected speed scaling factor is
+\begin{equation}
+\lambda_t^\star
+=
+\max_{\lambda \in \Lambda}
+\lambda
+\quad
+\mathrm{s.t.}
+\quad
+M(\lambda) \geq 0.
+\end{equation}
+
+The applied command is then
+\begin{equation}
+u_t =
+\begin{bmatrix}
+\delta^{\mathrm{nom}}_t &
+\lambda_t^\star V^{\mathrm{nom}}_{x,t}
+\end{bmatrix}^{\top}.
+\end{equation}
+
+If no candidate satisfies the feasibility condition, the most conservative candidate is selected:
+\begin{equation}
+\lambda_t^\star = \min_{\lambda \in \Lambda} \lambda.
+\end{equation}
+
+% INTERESTING:
+% - Add smoothing of lambda if needed:
+%   lambda_t = alpha lambda_t^* + (1-alpha) lambda_{t-1}
+%
+% - Add saturation and acceleration limits:
+%   |Vx_cmd(t) - Vx_cmd(t-1)| <= Delta Vmax
+
+\subsection{Algorithm}
+
+\begin{algorithm}[t]
+\caption{Predictive Dynamic Feasibility Supervisor}
+\label{alg:supervisor}
+\begin{algorithmic}[1]
+\REQUIRE Current state \(x_t\), racing line \(\mathcal{R}\), Pure Pursuit controller, predictor \(f_\theta\), candidate set \(\Lambda\), horizon \(H\)
+\STATE Generate nominal future controls \(u^{\mathrm{nom}}_{t:t+H-1}\)
+\FOR{each \(\lambda \in \Lambda\)}
+    \STATE Scale future speeds \(V^{\lambda}_{x,t+k} = \lambda V^{\mathrm{nom}}_{x,t+k}\)
+    \STATE Predict rollout \(\{\mu_{t+k}, \Sigma_{t+k}\}_{k=1}^{H}\)
+    \STATE Compute uncertainty-aware margins \(m_{j,t+k}\)
+    \STATE Compute rollout margin \(M(\lambda)\)
+\ENDFOR
+\STATE Select \(\lambda_t^\star = \max_{\lambda \in \Lambda} \lambda\) such that \(M(\lambda) \geq 0\)
+\STATE Identify critical variable and horizon \((j^\star,k^\star)\)
+\STATE Apply command \(u_t = [\delta^{\mathrm{nom}}_t, \lambda_t^\star V^{\mathrm{nom}}_{x,t}]\)
+\RETURN \(u_t, \lambda_t^\star, M(\lambda_t^\star), j^\star, k^\star\)
+\end{algorithmic}
+\end{algorithm}
+
+% ============================================================
+% VI. EXPERIMENTAL SETUP
+% ============================================================
+
+\section{Experimental Setup}
+\label{sec:experiments}
+
+\subsection{Simulation Environment}
+
+% MUST HAVE:
+% - State F1TENTH Gym version if possible.
+% - Tracks used.
+% - Vehicle parameters.
+% - Simulation time step.
+% - Number of laps/runs/seeds.
+
+% IMPORTANT:
+% - Be transparent about simulator limitations.
+
+Experiments are conducted in F1TENTH Gym using a set of racing tracks with known reference racing lines. The simulator is used as an algorithmic validation platform for autonomous racing control. While F1TENTH Gym provides a convenient benchmark for evaluating racing policies, its vehicle dynamics are simplified compared to high-fidelity vehicle simulators or real-world platforms.
+
+% AVOID:
+% - Do not hide this limitation.
+% - Acknowledge it and frame the contribution as algorithmic.
+
+\subsection{Racing Line and Pure Pursuit Baseline}
+
+% MUST HAVE:
+% - How raceline is generated or obtained.
+% - Lookahead distance.
+% - Nominal speed profile.
+% - Pure Pursuit parameters.
+
+\subsection{Predictor Training}
+
+% MUST HAVE:
+% - Dataset generation.
+% - Train/validation/test split.
+% - Input window length L.
+% - Prediction horizon H.
+% - Model architecture.
+% - Loss function.
+% - Optimizer.
+% - Dropout rate if using MC dropout.
+% - Number of MC samples.
+% - Scaling/normalization.
+
+% INTERESTING:
+% - Include one-step and rollout validation metrics.
+% - Include outlier analysis during predictor validation.
+
+% AVOID:
+% - Do not overload this section with every implementation detail.
+% - Put hyperparameters in a table.
+
+\begin{table}[t]
+\centering
+\caption{Predictor and supervisor hyperparameters.}
+\label{tab:hyperparameters}
+\begin{tabular}{ll}
+\toprule
+Parameter & Value \\
+\midrule
+History length \(L\) & TBD \\
+Prediction horizon \(H\) & TBD \\
+Dropout rate & TBD \\
+MC samples \(N_{\mathrm{MC}}\) & TBD \\
+Candidate speed scales \(\Lambda\) & TBD \\
+Uncertainty coefficient \(\kappa\) & TBD \\
+Pure Pursuit lookahead & TBD \\
+Control frequency & TBD \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Dynamic Feasibility Bounds}
+
+% MUST HAVE:
+% - Define beta_max, yaw_rate_max, ay_max, roll_max.
+% - Explain how they were chosen.
+% - If heuristic, say so.
+% - If based on data percentiles, explain.
+
+\begin{table}[t]
+\centering
+\caption{Dynamic feasibility envelope used by the supervisor.}
+\label{tab:dynamic_bounds}
+\begin{tabular}{lll}
+\toprule
+Variable & Symbol & Bound \\
+\midrule
+Sideslip angle & \(\beta_{\max}\) & TBD \\
+Yaw rate & \(\omega_{z,\max}\) & TBD \\
+Lateral acceleration & \(a_{y,\max}\) & TBD \\
+Roll angle & \(\phi_{\max}\) & TBD \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+% AVOID:
+% - Do not present arbitrary bounds as physical tire limits unless justified.
+% - If F1TENTH dynamics are simplified, call them "feasibility bounds" or "dynamic envelope bounds".
+
+\subsection{Compared Controllers}
+
+% MUST HAVE:
+% Use at least three controllers.
+
+The following controllers are compared:
+\begin{itemize}
+    \item \textbf{PP-Nominal}: Pure Pursuit with the nominal racing-line speed profile.
+    \item \textbf{PP-FixedAggressive}: Pure Pursuit with a fixed speed scaling factor \(\lambda > 1\).
+    \item \textbf{PP-Predictive}: Pure Pursuit with the proposed predictive dynamic feasibility supervisor.
+\end{itemize}
+
+% INTERESTING:
+% - Add PP-Conservative if needed.
+% - Add deterministic version of your method with kappa = 0 to isolate uncertainty effect.
+% - Add uncertainty-aware version with kappa > 0.
+
+% Strong ablation:
+% 1. PP-Predictive-MeanOnly: no uncertainty, kappa = 0.
+% 2. PP-Predictive-Uncertainty: kappa > 0.
+%
+% This isolates the contribution of uncertainty.
+
+\subsection{Evaluation Metrics}
+
+% MUST HAVE:
+% Racing performance and dynamic feasibility metrics.
+
+The controllers are evaluated using:
+\begin{itemize}
+    \item Lap time.
+    \item Mean and maximum speed.
+    \item Track completion rate.
+    \item Crash rate or failure rate.
+    \item Mean and \(95\)-th percentile of \(|\beta|\), \(|\omega_z|\), \(|a_y|\), and \(|\phi|\).
+    \item Number of predicted dynamic envelope violations.
+    \item Number of actual dynamic envelope violations.
+    \item Mean and minimum dynamic margin \(M\).
+    \item Percentage of time near the dynamic boundary.
+\end{itemize}
+
+% INTERESTING:
+% Define time near boundary:
+% 0 <= M <= epsilon.
+
+The percentage of time near the dynamic boundary is defined as
+\begin{equation}
+P_{\mathrm{near}}
+=
+\frac{1}{T}
+\sum_{t=1}^{T}
+\mathbb{I}
+\left[
+0 \leq M_t \leq \epsilon
+\right].
+\end{equation}
+
+% AVOID:
+% - Do not use lap time alone.
+% - Dynamic feasibility is central, so report envelope metrics.
+
+% ============================================================
+% VII. RESULTS
+% ============================================================
+
+\section{Results}
+\label{sec:results}
+
+\subsection{One-Step and Multi-Step Prediction Accuracy}
+
+% MUST HAVE:
+% - Report one-step metrics.
+% - Report multi-step rollout error vs horizon.
+% - Include p95 and max error, not only mean.
+
+\begin{table}[t]
+\centering
+\caption{One-step prediction error by state variable.}
+\label{tab:onestep_metrics}
+\begin{tabular}{lrrrr}
+\toprule
+State & MAE & RMSE & Median & P95 \\
+\midrule
+\(V_y\) & TBD & TBD & TBD & TBD \\
+\(\omega_z\) & TBD & TBD & TBD & TBD \\
+\(\psi\) & TBD & TBD & TBD & TBD \\
+\(\beta\) & TBD & TBD & TBD & TBD \\
+\(a_x\) & TBD & TBD & TBD & TBD \\
+\(a_y\) & TBD & TBD & TBD & TBD \\
+\(\omega_x\) & TBD & TBD & TBD & TBD \\
+\(\phi\) & TBD & TBD & TBD & TBD \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+% INTERESTING:
+% - Show RMSE/MAE ratio to highlight outliers.
+% - Discuss Beta, Yaw, Roll if they show tail errors.
+
+\begin{figure}[t]
+\centering
+% \includegraphics[width=0.95\linewidth]{figures/rollout_error_vs_horizon.pdf}
+\caption{Multi-step rollout prediction error as a function of prediction horizon.}
+\label{fig:rollout_error}
+\end{figure}
+
+% AVOID:
+% - Do not only show average rollout error.
+% - Show p95 or confidence bands.
+
+\subsection{Uncertainty and Error Calibration}
+
+% MUST HAVE IF USING UNCERTAINTY:
+% - Show whether high uncertainty corresponds to high error.
+% - Include error vs uncertainty scatter.
+% - Include calibration or coverage if possible.
+
+\begin{figure}[t]
+\centering
+% \includegraphics[width=0.95\linewidth]{figures/error_vs_uncertainty.pdf}
+\caption{Relationship between predictive uncertainty and absolute prediction error.}
+\label{fig:error_uncertainty}
+\end{figure}
+
+% INTERESTING:
+% - Coverage plot:
+%   fraction of true states inside mu ± k sigma.
+% - Compare kappa values.
+
+% AVOID:
+% - Do not claim well-calibrated uncertainty without evidence.
+
+\subsection{Racing Performance}
+
+% MUST HAVE:
+% Compare controllers.
+
+\begin{table}[t]
+\centering
+\caption{Racing performance comparison.}
+\label{tab:racing_performance}
+\begin{tabular}{lrrrr}
+\toprule
+Controller & Lap time & Mean speed & Completion & Crashes \\
+\midrule
+PP-Nominal & TBD & TBD & TBD & TBD \\
+PP-FixedAggressive & TBD & TBD & TBD & TBD \\
+PP-Predictive & TBD & TBD & TBD & TBD \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+% INTERESTING:
+% - Include multiple tracks.
+% - Report mean ± std over multiple runs.
+
+\subsection{Dynamic Feasibility Results}
+
+% MUST HAVE:
+% - Show dynamic variables remained within or near bounds.
+% - Compare violations across controllers.
+
+\begin{table}[t]
+\centering
+\caption{Dynamic feasibility metrics.}
+\label{tab:dynamic_metrics}
+\begin{tabular}{lrrrr}
+\toprule
+Controller & P95 \(|\beta|\) & P95 \(|a_y|\) & Min \(M\) & Violations \\
+\midrule
+PP-Nominal & TBD & TBD & TBD & TBD \\
+PP-FixedAggressive & TBD & TBD & TBD & TBD \\
+PP-Predictive & TBD & TBD & TBD & TBD \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Explainability of Speed Adaptation}
+
+% MUST HAVE:
+% This is where your XAI contribution becomes visible.
+% Show:
+% - lambda along track
+% - dynamic margin along track
+% - critical variable along track
+% - critical horizon along track
+
+\begin{figure}[t]
+\centering
+% \includegraphics[width=0.95\linewidth]{figures/lambda_margin_track.pdf}
+\caption{Adaptive speed scaling factor and predicted dynamic margin along the track.}
+\label{fig:lambda_margin}
+\end{figure}
+
+\begin{figure}[t]
+\centering
+% \includegraphics[width=0.95\linewidth]{figures/critical_variable_map.pdf}
+\caption{Critical dynamic variable limiting speed adaptation along the track.}
+\label{fig:critical_variable}
+\end{figure}
+
+% INTERESTING:
+% - Track map colored by critical variable:
+%   Beta, yaw rate, lateral acceleration, roll.
+%
+% - Track map colored by critical horizon:
+%   how many steps ahead the limiting condition appears.
+
+% AVOID:
+% - Do not include generic XAI plots that do not explain controller decisions.
+% - Focus on action-level explanation.
+
+\subsection{Ablation Study}
+
+% STRONGLY RECOMMENDED:
+% - To prove uncertainty matters.
+
+Compare:
+\begin{itemize}
+    \item Mean-only supervisor: \(\kappa = 0\).
+    \item Uncertainty-aware supervisor: \(\kappa > 0\).
+    \item Fixed aggressive speed scaling.
+\end{itemize}
+
+% MUST HAVE IF CLAIMING UNCERTAINTY BENEFIT:
+% - Show that uncertainty-aware version reduces violations or crashes compared to mean-only.
+
+\begin{table}[t]
+\centering
+\caption{Ablation study on uncertainty-aware speed supervision.}
+\label{tab:ablation}
+\begin{tabular}{lrrrr}
+\toprule
+Method & Lap time & Violations & Crashes & Min \(M\) \\
+\midrule
+Mean-only & TBD & TBD & TBD & TBD \\
+Uncertainty-aware & TBD & TBD & TBD & TBD \\
+Fixed aggressive & TBD & TBD & TBD & TBD \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+% ============================================================
+% VIII. DISCUSSION
+% ============================================================
+
+\section{Discussion}
+\label{sec:discussion}
+
+% MUST HAVE:
+% - Interpret results, not just repeat numbers.
+% - Discuss the tradeoff:
+%   faster lap time vs dynamic margin.
+% - Discuss whether uncertainty helped avoid overconfident aggressive decisions.
+% - Discuss whether critical-variable explanations were meaningful.
+
+\subsection{Predictive Feasibility vs Fixed Aggressiveness}
+
+% Discuss:
+% - Fixed speed scaling may be fast but brittle.
+% - Predictive speed scaling can be aggressive only where feasible.
+
+\subsection{Role of Uncertainty}
+
+% Discuss:
+% - If uncertainty-aware margin reduced violations.
+% - If uncertainty was overconservative.
+% - If MC dropout/GP uncertainty was calibrated or not.
+
+\subsection{Explainability of the Supervisor}
+
+% Discuss:
+% - Critical variable and horizon are useful for understanding controller behavior.
+% - Example:
+%   Speed reduced before curves because Beta at horizon k became limiting.
+% - This can support debugging and controller tuning.
+
+\subsection{Limitations}
+
+% MUST HAVE:
+% Be honest and precise.
+
+The present study has several limitations. First, F1TENTH Gym is used primarily as an algorithmic validation environment and does not provide the same level of dynamic fidelity as high-fidelity vehicle simulators or real-world testing. Therefore, the results should not be interpreted as a validation of physical tire-limit exploitation. Second, the proposed supervisor modifies only the longitudinal speed command while keeping the steering command generated by Pure Pursuit. Third, the dynamic feasibility envelope is defined through selected state bounds and does not constitute a formal invariance guarantee. Finally, uncertainty estimates obtained from Monte Carlo dropout or related methods may require additional calibration.
+
+% AVOID:
+% - Do not hide these limitations.
+% - A strong limitations section makes the paper more credible.
+
+\subsection{Future Work}
+
+% MUST HAVE:
+% - More realistic simulation.
+% - Hardware F1TENTH.
+% - Joint speed/steering optimization.
+% - CBF/SCBF or MPC integration.
+% - Better uncertainty calibration.
+
+Future work will investigate high-fidelity simulation, hardware experiments, joint steering and speed optimization, and formal safety filters based on control barrier functions. Another direction is the integration of stochastic control barrier functions to transform uncertainty-aware dynamic margins into formal probabilistic safety constraints.
+
+% ============================================================
+% IX. CONCLUSION
+% ============================================================
+
+\section{Conclusion}
+\label{sec:conclusion}
+
+% MUST HAVE:
+% - Restate problem.
+% - Restate proposed method.
+% - State main findings.
+% - Avoid overclaiming.
+
+This paper proposed an uncertainty-aware and explainable predictive supervision layer for adaptive speed scaling in autonomous racing. The method uses a learned multi-step dynamics predictor to evaluate future dynamic feasibility under candidate speed scaling factors. By incorporating predictive uncertainty into dynamic margins, the supervisor can avoid overconfident aggressive decisions near the predicted envelope boundary. In addition, the identification of critical variables and prediction horizons provides an interpretable explanation of speed adaptation decisions. Experiments in F1TENTH Gym demonstrate the potential of predictive feasibility supervision for improving racing performance while monitoring dynamic envelope violations.
+
+% ============================================================
+% ACKNOWLEDGMENTS
+% ============================================================
+
+\section*{Acknowledgments}
+
+% Optional:
+% Funding, advisor, lab, collaborators.
+
+% ============================================================
+% REFERENCES
+% ============================================================
+
+\bibliographystyle{IEEEtran}
+\bibliography{references}
+
+\end{document}
